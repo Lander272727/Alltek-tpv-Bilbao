@@ -1,5 +1,14 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import {
+  collection,
+  doc,
+  onSnapshot,
+  setDoc,
+  writeBatch,
+  getDocs,
+} from 'firebase/firestore';
+import { db } from '../firebase';
+import {
   ProductStockItem,
   WorkshopService,
   RepairOrder,
@@ -144,6 +153,60 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [darkMode]);
 
+  // Sincronización en tiempo real con Cloud Firestore
+  useEffect(() => {
+    const seedIfEmpty = async () => {
+      try {
+        const prodSnap = await getDocs(collection(db, 'products'));
+        if (prodSnap.empty) {
+          const batch = writeBatch(db);
+          INITIAL_PRODUCTS.forEach(p => batch.set(doc(db, 'products', p.id), p));
+          INITIAL_REPAIR_ORDERS.forEach(r => batch.set(doc(db, 'repairOrders', r.id), r));
+          INITIAL_INVOICES.forEach(inv => batch.set(doc(db, 'invoices', inv.id), inv));
+          await batch.commit();
+        }
+      } catch (err) {
+        console.warn('Firestore seed/sync omitido (revisa reglas o conexión):', err);
+      }
+    };
+    seedIfEmpty();
+
+    const unsubProducts = onSnapshot(collection(db, 'products'), snap => {
+      if (!snap.empty) {
+        setProducts(snap.docs.map(d => d.data() as ProductStockItem));
+      }
+    });
+
+    const unsubRepairs = onSnapshot(collection(db, 'repairOrders'), snap => {
+      if (!snap.empty) {
+        const list = snap.docs.map(d => d.data() as RepairOrder);
+        list.sort((a, b) => b.fechaEntrada.localeCompare(a.fechaEntrada));
+        setRepairOrders(list);
+      }
+    });
+
+    const unsubInvoices = onSnapshot(collection(db, 'invoices'), snap => {
+      if (!snap.empty) {
+        const list = snap.docs.map(d => d.data() as VeriFactuInvoice);
+        list.sort((a, b) => a.fechaHora.localeCompare(b.fechaHora));
+        setInvoices(list);
+      }
+    });
+
+    const unsubShift = onSnapshot(doc(db, 'shifts', 'current'), snap => {
+      if (snap.exists()) {
+        setShift(snap.data() as CashRegisterShift);
+      }
+    });
+
+    return () => {
+      unsubProducts();
+      unsubRepairs();
+      unsubInvoices();
+      unsubShift();
+    };
+  }, []);
+
   // Carrito
   const addToCart = (item: Omit<CartItem, 'subtotal'>) => {
     setCart(prev => {
@@ -214,7 +277,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       prev.map(p => {
         if (p.sku === sku) {
           const newStock = Math.max(0, p.stock + delta);
-          return { ...p, stock: newStock };
+          const updated = { ...p, stock: newStock };
+          setDoc(doc(db, 'products', p.id), updated).catch(console.error);
+          return updated;
         }
         return p;
       })
@@ -223,6 +288,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateProduct = (product: ProductStockItem) => {
     setProducts(prev => prev.map(p => (p.id === product.id ? product : p)));
+    setDoc(doc(db, 'products', product.id), product).catch(console.error);
   };
 
   // Taller
@@ -249,6 +315,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     setRepairOrders(prev => [newOrder, ...prev]);
+    setDoc(doc(db, 'repairOrders', newOrder.id), newOrder).catch(console.error);
     return newOrder;
   };
 
@@ -274,19 +341,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           updateStock(order.repuestoSkuAsociado, -1);
         }
 
-        return {
+        const updatedOrder = {
           ...order,
           estado: newStatus,
           fechaListo,
           fechaEntrega,
           repuestoDescontado: order.repuestoDescontado || shouldDeduct,
         };
+        setDoc(doc(db, 'repairOrders', order.id), updatedOrder).catch(console.error);
+        return updatedOrder;
       })
     );
   };
 
   const updateRepairOrder = (order: RepairOrder) => {
     setRepairOrders(prev => prev.map(o => (o.id === order.id ? order : o)));
+    setDoc(doc(db, 'repairOrders', order.id), order).catch(console.error);
   };
 
   const findRepairsByImei = (imei: string) => {
@@ -387,6 +457,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     setInvoices(prev => [...prev, newInvoice]);
+    setDoc(doc(db, 'invoices', newInvoice.id), newInvoice).catch(console.error);
     clearCart();
     return newInvoice;
   };
@@ -451,6 +522,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     setInvoices(prev => [...prev, rectInvoice]);
+    setDoc(doc(db, 'invoices', rectInvoice.id), rectInvoice).catch(console.error);
     return rectInvoice;
   };
 
@@ -521,6 +593,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     setShift(updated);
+    setDoc(doc(db, 'shifts', 'current'), updated).catch(console.error);
     return updated;
   };
 
@@ -536,6 +609,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       cerrado: false,
     };
     setShift(newShift);
+    setDoc(doc(db, 'shifts', 'current'), newShift).catch(console.error);
   };
 
   const resetToInitialData = () => {
