@@ -1,0 +1,36 @@
+@import "tailwindcss";
+
+@layer base {
+  * {
+    border-color: var(--border, theme(colors.zinc.200));
+  }
+  body {
+    user-select: none;
+    -webkit-user-select: none;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}
+
+/* Optimización térmica para impresión */
+@media print {
+  body {
+    background: transparent !important;
+    color: black !important;
+    font-size: 11px !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  @page {
+    margin: 0;
+  }
+}
+
+@media screen {
+  .print-only {
+    display: none !important;
+  }
+}
